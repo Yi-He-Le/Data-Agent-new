@@ -188,6 +188,255 @@ class AiMessageServicePostgresIntegrationTest {
         }
     }
 
+    @Test
+    void slowBackgroundExtractionDoesNotBlockForegroundWritesAndReleasesWorkerLock() throws Exception {
+        assumeTrue(Boolean.getBoolean("memory.db.test"));
+        String schema = "memory_it_" + System.nanoTime();
+        executeMaster("CREATE SCHEMA \"" + schema + "\"");
+        System.setProperty("memory.test.schema", schema);
+        var executor = Executors.newFixedThreadPool(2);
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        try (var context = new AnnotationConfigApplicationContext()) {
+            context.register(PersistenceConfig.class);
+            context.registerBean(AiMessageServiceImpl.class);
+            context.registerBean(edu.zsc.ai.config.ai.MemoryProperties.class);
+            context.registerBean(edu.zsc.ai.domain.service.ai.autowrite.ConversationMemoryAdvisoryLockService.class);
+            context.refresh();
+            var service = context.getBean(edu.zsc.ai.domain.service.ai.AiMessageService.class);
+            var guard = context.getBean(edu.zsc.ai.domain.service.ai.autowrite.ConversationMemoryAdvisoryLockService.class);
+            service.replaceConversationMessages(1L, List.of(UserMessage.from("first")));
+            var worker = executor.submit(() -> guard.tryRunWithConversationLock(1L, () -> {
+                org.junit.jupiter.api.Assertions.assertFalse(
+                        org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive(),
+                        "A model call must not run inside a database transaction");
+                entered.countDown();
+                try {
+                    assertTrue(release.await(10, java.util.concurrent.TimeUnit.SECONDS));
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(error);
+                }
+            }));
+            try {
+                assertTrue(entered.await(3, java.util.concurrent.TimeUnit.SECONDS));
+                org.junit.jupiter.api.Assertions.assertFalse(guard.tryRunWithConversationLock(1L,
+                        () -> org.junit.jupiter.api.Assertions.fail("Duplicate background job must be excluded")));
+                long started = System.nanoTime();
+                var save = executor.submit(() -> service.replaceConversationMessages(1L,
+                        List.of(UserMessage.from("first"), UserMessage.from("next user message"))));
+                save.get(2, java.util.concurrent.TimeUnit.SECONDS);
+                System.out.println("Foreground save while memory worker is paused: "
+                        + (System.nanoTime() - started) / 1_000_000 + "ms");
+                assertEquals(2, service.getByConversationIdOrderByCreatedAtAsc(1L).size());
+                org.junit.jupiter.api.Assertions.assertFalse(worker.isDone(), "Writer must still be paused during foreground save");
+            } finally {
+                release.countDown();
+            }
+            assertTrue(worker.get(3, java.util.concurrent.TimeUnit.SECONDS));
+            assertTrue(guard.tryRunWithConversationLock(1L, () -> { }));
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                    () -> guard.tryRunWithConversationLock(1L, () -> { throw new IllegalStateException("generation failed"); }));
+            assertTrue(guard.tryRunWithConversationLock(1L, () -> { }), "Failed jobs must release their session lock");
+        } finally {
+            release.countDown();
+            executor.shutdownNow();
+            executeMaster("DROP SCHEMA IF EXISTS \"" + schema + "\" CASCADE");
+            System.clearProperty("memory.test.schema");
+        }
+    }
+
+    @Test
+    void extractionRepairCommitsAndStaleSourceCannotOverwriteMemory() throws Exception {
+        assumeTrue(Boolean.getBoolean("memory.db.test"));
+        String schema = "memory_it_" + System.nanoTime();
+        executeMaster("CREATE SCHEMA \"" + schema + "\"");
+        System.setProperty("memory.test.schema", schema);
+        try (var context = new AnnotationConfigApplicationContext()) {
+            context.register(PersistenceConfig.class);
+            context.registerBean(AiMessageServiceImpl.class);
+            context.registerBean(edu.zsc.ai.config.ai.MemoryProperties.class);
+            context.registerBean(edu.zsc.ai.domain.service.ai.autowrite.ConversationMemoryAdvisoryLockService.class);
+            var embedding = mock(dev.langchain4j.model.embedding.EmbeddingModel.class);
+            @SuppressWarnings("unchecked")
+            dev.langchain4j.store.embedding.EmbeddingStore<dev.langchain4j.data.segment.TextSegment> store =
+                    mock(dev.langchain4j.store.embedding.EmbeddingStore.class);
+            context.registerBean(MemoryServiceImpl.class, () -> new MemoryServiceImpl(store, embedding,
+                    new edu.zsc.ai.config.ai.MemoryProperties(),
+                    mock(edu.zsc.ai.domain.service.ai.AiConversationMemoryCursorService.class)));
+            context.refresh();
+            var messages = context.getBean(edu.zsc.ai.domain.service.ai.AiMessageService.class);
+            var memories = context.getBean(edu.zsc.ai.domain.service.ai.MemoryService.class);
+            var guard = context.getBean(edu.zsc.ai.domain.service.ai.autowrite.ConversationMemoryAdvisoryLockService.class);
+            edu.zsc.ai.context.RequestContext.set(edu.zsc.ai.context.RequestContextInfo.builder()
+                    .userId(1L).conversationId(1L).build());
+            messages.replaceConversationMessages(1L, List.of(UserMessage.from("看看有关 player 的表")));
+            var evidence = messages.getByConversationIdOrderByCreatedAtAsc(1L);
+            var source = new edu.zsc.ai.domain.service.ai.model.MemoryWriteContext(
+                    evidence, List.of(), false, 0, evidence.get(0).getId(), null);
+            String valid = """
+                    {"currentTask":{"goal":"查看 player 表","status":"ACTIVE","summary":"等待查询"},
+                     "activeScope":{"primaryObjects":[],"scopeConfidence":"WORKING"},
+                     "resolvedMilestones":[],"highPriorityCandidates":[],"userConfirmedFacts":[],
+                     "verifiedFindings":[],"decisionPriorities":[],"openQuestions":[]}
+                    """;
+            var model = mock(dev.langchain4j.model.chat.ChatModel.class);
+            org.mockito.Mockito.when(model.chat(org.mockito.ArgumentMatchers.any(dev.langchain4j.model.chat.request.ChatRequest.class)))
+                    .thenReturn(memoryResponse(valid.replace("ACTIVE", "INVALID")), memoryResponse(valid));
+            AiModelCatalog catalog = modelCatalog();
+            var writer = new edu.zsc.ai.domain.service.ai.autowrite.ConversationMemoryWriterImpl(
+                    catalog, memories, mock(ModelRuntime.class), Map.of(catalog.defaultModelName(), model),
+                    new edu.zsc.ai.agent.memory.context.RequestContextPreparer(),
+                    new edu.zsc.ai.domain.service.ai.workingmemory.ConversationWorkingMemoryValidator());
+            assertTrue(guard.tryRunWithConversationLock(1L, () -> writer.writeMemory(source, 1L, 1L)));
+            var saved = memories.getConversationWorkingMemory(1L, 1L);
+            org.junit.jupiter.api.Assertions.assertNotNull(saved);
+            assertTrue(saved.getContent().contains("查看 player 表"));
+            // A new user message arrives after extraction captured its source boundary.
+            messages.replaceConversationMessages(1L, List.of(UserMessage.from("看看有关 player 的表"), UserMessage.from("改看 orders")));
+            org.junit.jupiter.api.Assertions.assertThrows(edu.zsc.ai.domain.exception.BusinessException.class,
+                    () -> guard.tryRunWithConversationLock(1L, () -> writer.writeMemory(source, 1L, 1L)));
+            assertEquals(saved.getUpdatedAt(), memories.getConversationWorkingMemory(1L, 1L).getUpdatedAt());
+            var currentEvidence = messages.getByConversationIdOrderByCreatedAtAsc(1L);
+            var current = new edu.zsc.ai.domain.service.ai.model.MemoryWriteContext(currentEvidence,
+                    List.of(), false, 0, currentEvidence.get(1).getId(), saved.getUpdatedAt());
+            org.mockito.Mockito.when(model.chat(org.mockito.ArgumentMatchers.any(dev.langchain4j.model.chat.request.ChatRequest.class)))
+                    .thenReturn(memoryResponse(valid.replace("player", "orders")));
+            assertTrue(guard.tryRunWithConversationLock(1L, () -> writer.writeMemory(current, 1L, 1L)));
+            assertTrue(memories.getConversationWorkingMemory(1L, 1L).getContent().contains("查看 orders 表"));
+            org.mockito.Mockito.verify(embedding, org.mockito.Mockito.never()).embed(org.mockito.ArgumentMatchers.anyString());
+        } finally {
+            edu.zsc.ai.context.RequestContext.clear();
+            executeMaster("DROP SCHEMA IF EXISTS \"" + schema + "\" CASCADE");
+            System.clearProperty("memory.test.schema");
+        }
+    }
+
+    @Test
+    void memoryAndCursorCommitAtomicallyAndManualEditNeverSkipsEvidence() throws Exception {
+        assumeTrue(Boolean.getBoolean("memory.db.test"));
+        String schema = "memory_it_" + System.nanoTime();
+        executeMaster("CREATE SCHEMA \"" + schema + "\"");
+        System.setProperty("memory.test.schema", schema);
+        try (var context = new AnnotationConfigApplicationContext()) {
+            context.register(PersistenceConfig.class);
+            context.registerBean(AiMessageServiceImpl.class);
+            @SuppressWarnings("unchecked")
+            dev.langchain4j.store.embedding.EmbeddingStore<dev.langchain4j.data.segment.TextSegment> embeddings =
+                    mock(dev.langchain4j.store.embedding.EmbeddingStore.class);
+            context.registerBean(MemoryServiceImpl.class, () -> new MemoryServiceImpl(embeddings,
+                    mock(dev.langchain4j.model.embedding.EmbeddingModel.class), new edu.zsc.ai.config.ai.MemoryProperties(),
+                    mock(edu.zsc.ai.domain.service.ai.AiConversationMemoryCursorService.class)));
+            context.refresh();
+            var messages = context.getBean(edu.zsc.ai.domain.service.ai.AiMessageService.class);
+            var memories = context.getBean(edu.zsc.ai.domain.service.ai.MemoryService.class);
+            var jdbc = context.getBean(JdbcTemplate.class);
+            edu.zsc.ai.context.RequestContext.set(edu.zsc.ai.context.RequestContextInfo.builder().userId(1L).conversationId(1L).build());
+            messages.replaceConversationMessages(1L, List.of(UserMessage.from("只统计已支付玩家"), AiMessage.from("收到")));
+            var raw = messages.getActiveMessagesForAutoWrite(1L);
+            long boundary = raw.get(raw.size() - 1).getId();
+            Long cursorId = jdbc.queryForObject("INSERT INTO ai_conversation_memory_cursor (user_id, conversation_id) VALUES (1,1) RETURNING id", Long.class);
+            var batch = new edu.zsc.ai.domain.service.ai.model.MemoryBatchCommit(cursorId, null, boundary, boundary,
+                    edu.zsc.ai.domain.service.ai.model.MemoryBatchCommit.hash(raw), java.time.LocalDateTime.now());
+            String valid = """
+                    {"currentTask":{"goal":"玩家分析","status":"ACTIVE","summary":"仅统计已支付玩家"},
+                     "activeScope":{"primaryObjects":[],"scopeConfidence":"WORKING"},"verifiedFindings":[]}
+                    """;
+            var request = edu.zsc.ai.domain.model.dto.request.ai.MemoryMutationRequest.builder()
+                    .operation("CREATE").scope("CONVERSATION").memoryType("WORKFLOW_CONSTRAINT")
+                    .subType("CONVERSATION_WORKING_MEMORY").content(valid).expectedWorkingMemoryAbsent(true)
+                    .batchCommit(batch).build();
+            jdbc.execute("ALTER TABLE ai_conversation_memory_cursor ADD CONSTRAINT reject_cursor CHECK (last_processed_message_id IS NULL)");
+            org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+                    () -> memories.mutateAgentMemory(request));
+            assertEquals(0L, jdbc.queryForObject("SELECT count(*) FROM ai_memory", Long.class));
+            org.junit.jupiter.api.Assertions.assertNull(jdbc.queryForObject("SELECT last_processed_message_id FROM ai_conversation_memory_cursor", Long.class));
+            jdbc.execute("ALTER TABLE ai_conversation_memory_cursor DROP CONSTRAINT reject_cursor");
+            memories.mutateAgentMemory(request);
+            assertEquals(1L, jdbc.queryForObject("SELECT count(*) FROM ai_memory", Long.class));
+            assertEquals(boundary, jdbc.queryForObject("SELECT last_processed_message_id FROM ai_conversation_memory_cursor", Long.class));
+            var saved = memories.getConversationWorkingMemory(1L, 1L);
+            messages.replaceConversationMessages(1L, List.of(UserMessage.from("只统计已支付玩家"), AiMessage.from("收到"),
+                    UserMessage.from("再按月份分组"), AiMessage.from("收到")));
+            var rest = messages.getMessagesForAutoWriteAfter(1L, boundary);
+            long next = rest.get(rest.size() - 1).getId();
+            var started = java.time.LocalDateTime.now().minusSeconds(1);
+            jdbc.update("UPDATE ai_memory SET source_type = 'MANUAL', updated_at = ?", java.time.LocalDateTime.now());
+            request.setBatchCommit(new edu.zsc.ai.domain.service.ai.model.MemoryBatchCommit(cursorId, boundary, next, next,
+                    edu.zsc.ai.domain.service.ai.model.MemoryBatchCommit.hash(rest), started));
+            request.setExpectedWorkingMemoryAbsent(false);
+            request.setExpectedWorkingMemoryUpdatedAt(saved.getUpdatedAt().toString());
+            org.junit.jupiter.api.Assertions.assertThrows(edu.zsc.ai.domain.exception.BusinessException.class,
+                    () -> memories.mutateAgentMemory(request));
+            assertEquals(boundary, jdbc.queryForObject("SELECT last_processed_message_id FROM ai_conversation_memory_cursor", Long.class));
+            // Retry from the same evidence boundary using the current manual snapshot.
+            saved = memories.getConversationWorkingMemory(1L, 1L);
+            request.setExpectedWorkingMemoryUpdatedAt(saved.getUpdatedAt().toString());
+            request.setBatchCommit(new edu.zsc.ai.domain.service.ai.model.MemoryBatchCommit(cursorId, boundary, next, next,
+                    edu.zsc.ai.domain.service.ai.model.MemoryBatchCommit.hash(rest), java.time.LocalDateTime.now().plusSeconds(1)));
+            memories.mutateAgentMemory(request);
+            assertEquals(next, jdbc.queryForObject("SELECT last_processed_message_id FROM ai_conversation_memory_cursor", Long.class));
+            var toolCall = dev.langchain4j.agent.tool.ToolExecutionRequest.builder().id("evidence-sql").name("executeSelectSql")
+                    .arguments("{\"connectionId\":7,\"databaseName\":\"app_core\",\"schemaName\":\"public\",\"sqls\":[\"select count(*) from player\"]}").build();
+            jdbc.update("INSERT INTO ai_stored_chat_message (conversation_id, role, data, status) VALUES (1,'AI',?,0)",
+                    StoredChatMessageCodec.serialize(AiMessage.from(toolCall)));
+            Long evidenceId = jdbc.queryForObject("INSERT INTO ai_stored_chat_message (conversation_id, role, data, status) "
+                            + "VALUES (1,'TOOL_EXECUTION_RESULT',?,0) RETURNING id", Long.class,
+                    StoredChatMessageCodec.serialize(dev.langchain4j.data.message.ToolExecutionResultMessage.from(
+                            "evidence-sql", "executeSelectSql", "{\"success\":true,\"rows\":[[12804]]}")));
+            assertEquals(2, memories.loadEvidenceMessages(List.of(evidenceId)).size());
+            edu.zsc.ai.context.RequestContext.set(edu.zsc.ai.context.RequestContextInfo.builder().userId(2L).conversationId(1L).build());
+            assertTrue(memories.loadEvidenceMessages(List.of(evidenceId)).isEmpty(), "Evidence must respect conversation ownership");
+            edu.zsc.ai.context.RequestContext.set(edu.zsc.ai.context.RequestContextInfo.builder().userId(1L).conversationId(1L).build());
+            String withFact = valid.replace("\"verifiedFindings\":[]", "\"verifiedFindings\":[{\"priority\":\"P0\","
+                    + "\"finding\":\"玩家数\",\"exactValue\":\"12804\",\"scopeRef\":\"app_core.player\","
+                    + "\"verifiedFrom\":\"SQL_RESULT\",\"sourceMessageId\":" + evidenceId + ",\"toolResultId\":\"evidence-sql\"}]");
+            var factRequest = edu.zsc.ai.domain.model.dto.request.ai.MemoryMutationRequest.builder()
+                    .operation("CREATE").scope("CONVERSATION").memoryType("WORKFLOW_CONSTRAINT")
+                    .subType("CONVERSATION_WORKING_MEMORY").content(withFact).build();
+            memories.mutateAgentMemory(factRequest);
+            var validated = memories.getConversationWorkingMemory(1L, 1L).getWorkingMemoryJson();
+            assertTrue(validated.contains("\"sourceMessageId\":" + evidenceId));
+            assertTrue(validated.contains("\"connectionId\":7"));
+            assertTrue(validated.contains("\"requiresRevalidation\":true"));
+            factRequest.setContent(withFact.replace("12804", "12084"));
+            org.junit.jupiter.api.Assertions.assertThrows(edu.zsc.ai.domain.exception.BusinessException.class,
+                    () -> memories.mutateAgentMemory(factRequest));
+            assertEquals(validated, memories.getConversationWorkingMemory(1L, 1L).getWorkingMemoryJson());
+            // Compaction never removes unseen originals from the extractor's source stream.
+            jdbc.update("UPDATE ai_stored_chat_message SET status = ? WHERE id = ?",
+                    MessageStatusEnum.COMPRESSED.getCode(), raw.get(0).getId());
+            jdbc.update("INSERT INTO ai_stored_chat_message (conversation_id, role, data, status) VALUES (1,'SYSTEM',?,0)",
+                    StoredChatMessageCodec.serialize(summary("derived summary")));
+            assertEquals(6, messages.getActiveMessagesForAutoWrite(1L).size());
+            assertEquals(raw.get(0).getId(), messages.getActiveMessagesForAutoWrite(1L).get(0).getId());
+            var rule = new edu.zsc.ai.domain.model.dto.request.ai.MemoryCreateRequest();
+            rule.setMemoryType("BUSINESS_RULE"); rule.setSubType("DOMAIN_RULE"); rule.setScope("USER");
+            rule.setContent("仅统计已支付订单"); rule.setConnectionId(7L); rule.setDatabaseName("db_a"); rule.setSchemaName("public");
+            var bound = memories.createManualMemory(rule);
+            edu.zsc.ai.context.RequestContext.set(edu.zsc.ai.context.RequestContextInfo.builder().userId(1L).conversationId(1L)
+                    .connectionId(7L).catalog("db_b").schema("public").build());
+            org.junit.jupiter.api.Assertions.assertThrows(edu.zsc.ai.domain.exception.BusinessException.class,
+                    () -> memories.getMemoryForCurrentDataScope(bound.getId()));
+            var edit = new edu.zsc.ai.domain.model.dto.request.ai.MemoryUpdateRequest();
+            edit.setMemoryType("BUSINESS_RULE"); edit.setSubType("DOMAIN_RULE"); edit.setContent("仅统计已支付订单");
+            edit.setClearDataScope(true);
+            memories.updateMemory(bound.getId(), edit);
+            org.junit.jupiter.api.Assertions.assertNull(jdbc.queryForObject("SELECT connection_id FROM ai_memory WHERE id = ?", Long.class, bound.getId()));
+            org.junit.jupiter.api.Assertions.assertNull(jdbc.queryForObject("SELECT database_name FROM ai_memory WHERE id = ?", String.class, bound.getId()));
+
+        } finally {
+            edu.zsc.ai.context.RequestContext.clear();
+            executeMaster("DROP SCHEMA IF EXISTS \"" + schema + "\" CASCADE");
+            System.clearProperty("memory.test.schema");
+        }
+    }
+
+    private dev.langchain4j.model.chat.response.ChatResponse memoryResponse(String json) {
+        return dev.langchain4j.model.chat.response.ChatResponse.builder().aiMessage(AiMessage.from(json))
+                .finishReason(dev.langchain4j.model.output.FinishReason.STOP).build();
+    }
+
     private AgentManager agentManager(CustomChatMemoryStore store,
                                       ChatMemoryCompressor compressor,
                                       dev.langchain4j.model.chat.StreamingChatModel model) {
