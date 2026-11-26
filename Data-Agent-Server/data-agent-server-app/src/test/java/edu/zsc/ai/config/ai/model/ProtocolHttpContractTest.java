@@ -135,7 +135,7 @@ class ProtocolHttpContractTest {
             List<ChatMessage> history = call.getArgument(1);
             persisted.set(history.stream().map(m -> StoredChatMessage.builder().conversationId(9L).role(m.type().name()).data(ChatMessageSerializer.messageToJson(m)).build()).toList());
             return null;
-        }).when(messages).replaceConversationMessages(eq(9L), anyList());
+        }).when(messages).appendConversationMessages(eq(9L), anyList());
         var config = config(style);
         ArrayNode opaque = stateAndCalls(style, nonce, false);
         replies.add(json(response(style, opaque, "tools-1")));
