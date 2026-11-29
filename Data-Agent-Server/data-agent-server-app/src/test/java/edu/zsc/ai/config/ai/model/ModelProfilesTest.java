@@ -9,7 +9,7 @@ import static edu.zsc.ai.config.ai.model.MultiProviderProperties.*;
 
 class ModelProfilesTest {
     @Test void existingProtocolsAndCapabilityDefaultsRemainUnchanged() {
-        assertEquals(11,ModelProfiles.all().size());
+        assertEquals(12,ModelProfiles.all().size());
         assertEquals(Set.of(ModelApiStyle.OPENAI_CHAT_COMPLETIONS,ModelApiStyle.OPENAI_RESPONSES,
                 ModelApiStyle.ANTHROPIC_MESSAGES,ModelApiStyle.DASHSCOPE_CHAT),
                 ModelProfiles.all().stream().map(profile->profile.apiStyle()).collect(java.util.stream.Collectors.toSet()));
@@ -62,6 +62,7 @@ class ModelProfilesTest {
             for(var mode:profile.thinkingModes()) {
                 var model=new Model();model.setCapabilityProfile(profile.capabilityProfile());
                 var options=ModelProfiles.defaultOptions(profile);options.setThinkingMode(mode);
+                if(mode==ThinkingMode.DISABLED){options.setReasoningEffort(null);options.setThinkingBudget(null);}
                 if(mode==ThinkingMode.ENABLED && profile.optionRules().thinkingBudgetRequired())options.setThinkingBudget(profile.optionRules().minThinkingBudget());
                 model.setDefaultOptions(options);
                 assertDoesNotThrow(()->ProviderCompatibilityPolicy.validate(model,connection),profile.capabilityProfile()+"/"+mode);

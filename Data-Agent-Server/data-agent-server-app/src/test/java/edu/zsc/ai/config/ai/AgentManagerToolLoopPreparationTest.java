@@ -128,6 +128,12 @@ class AgentManagerToolLoopPreparationTest {
                 runtime,
                 compressor,
                 new RequestContextPreparer(),
-                catalog);
+                catalog, passthroughErQueryFocusInjector());
+    }
+
+    private static ErQueryFocusModelInjector passthroughErQueryFocusInjector() {
+        ErQueryFocusModelInjector injector = mock(ErQueryFocusModelInjector.class);
+        when(injector.inject(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        return injector;
     }
 }

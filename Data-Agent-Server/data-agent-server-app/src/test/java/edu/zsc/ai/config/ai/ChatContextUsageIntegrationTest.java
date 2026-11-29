@@ -83,7 +83,7 @@ class ChatContextUsageIntegrationTest {
         AgentManager manager = new AgentManager(
                 id -> MessageWindowChatMemory.builder().id(id).maxMessages(20).build(), tools,
                 Map.of("selected", model), List.of(), skills, prompts, new TerminalToolResultPolicy(),
-                runtime, compressor, new RequestContextPreparer(), catalog);
+                runtime, compressor, new RequestContextPreparer(), catalog, passthroughErQueryFocusInjector());
         var agent = manager.reActAgentProvider().getAgent("selected", "zh", AgentModeEnum.AGENT.getCode()).agent();
         ChatSession session = new ChatSession("selected", AgentModeEnum.AGENT, agent, "1:9:selected", "run",
                 InvocationParameters.from(Map.of()), 9L, null, context);
@@ -108,5 +108,11 @@ class ChatContextUsageIntegrationTest {
         assertEquals(expected, completed.get().getContextTokens());
         assertTrue(metadata.path("contextTokensEstimated").asBoolean());
         assertEquals(900_000, run.contextTokens(ModelPurpose.MEMORY_WRITER));
+    }
+
+    private static ErQueryFocusModelInjector passthroughErQueryFocusInjector() {
+        ErQueryFocusModelInjector injector = mock(ErQueryFocusModelInjector.class);
+        when(injector.inject(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        return injector;
     }
 }

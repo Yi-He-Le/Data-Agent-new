@@ -1,5 +1,7 @@
 package edu.zsc.ai.domain.service.ai.impl;
 
+import edu.zsc.ai.config.ai.ErQueryFocusModelInjector;
+
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
@@ -42,7 +44,9 @@ import org.springframework.transaction.annotation.EnableTransactionManagement;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class AiMessageServicePostgresIntegrationTest {
 
@@ -472,7 +476,8 @@ class AiMessageServicePostgresIntegrationTest {
                 new LangChain4jConfig(store).chatMemoryProvider(),
                 tools, Map.of(), List.of(), skills, prompts,
                 new TerminalToolResultPolicy(), runtime, compressor,
-                new edu.zsc.ai.agent.memory.context.RequestContextPreparer(), modelCatalog());
+                new edu.zsc.ai.agent.memory.context.RequestContextPreparer(), modelCatalog(),
+                passthroughErQueryFocusInjector());
     }
 
     private AiModelCatalog modelCatalog() {
@@ -562,5 +567,11 @@ class AiMessageServicePostgresIntegrationTest {
             return new DataSourceTransactionManager(dataSource);
         }
 
+    }
+
+    private static ErQueryFocusModelInjector passthroughErQueryFocusInjector() {
+        ErQueryFocusModelInjector injector = mock(ErQueryFocusModelInjector.class);
+        when(injector.inject(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        return injector;
     }
 }

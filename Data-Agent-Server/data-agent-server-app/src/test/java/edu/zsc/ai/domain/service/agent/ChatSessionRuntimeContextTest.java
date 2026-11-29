@@ -1,5 +1,10 @@
 package edu.zsc.ai.domain.service.agent;
 
+import org.springframework.context.MessageSource;
+
+import edu.zsc.ai.domain.service.agent.ErQueryFocusResolver;
+import edu.zsc.ai.domain.service.db.ConnectionAccessService;
+
 import dev.langchain4j.service.TokenStream;
 import edu.zsc.ai.agent.PreparedReActAgent;
 import edu.zsc.ai.agent.ReActAgent;
@@ -19,6 +24,7 @@ import edu.zsc.ai.domain.service.agent.runtimecontext.RuntimeContextHandlerChain
 import edu.zsc.ai.domain.service.agent.runtimecontext.RuntimeContextManager;
 import edu.zsc.ai.domain.service.agent.runtimecontext.strategy.CurrentConversationMemoryStrategy;
 import edu.zsc.ai.domain.service.agent.runtimecontext.strategy.DurableFactsStrategy;
+import edu.zsc.ai.domain.service.agent.runtimecontext.strategy.ErQueryFocusStrategy;
 import edu.zsc.ai.domain.service.agent.runtimecontext.strategy.ExplicitReferencesStrategy;
 import edu.zsc.ai.domain.service.agent.runtimecontext.strategy.ResponsePreferencesStrategy;
 import edu.zsc.ai.domain.service.agent.runtimecontext.strategy.ScopeHintsStrategy;
@@ -95,7 +101,9 @@ class ChatSessionRuntimeContextTest {
                 mock(AiModelCatalog.class),
                 runtime,
                 memoryContextService,
-                runtimeContextManager());
+                runtimeContextManager(),
+                mock(ConnectionAccessService.class),
+                mock(ErQueryFocusResolver.class));
         RequestContext.set(RequestContextInfo.builder().userId(42L).conversationId(9L).build());
 
         ChatRequest request = new ChatRequest();
@@ -133,7 +141,8 @@ class ChatSessionRuntimeContextTest {
                 new ScopeHintsStrategy(),
                 new ResponsePreferencesStrategy(),
                 new DurableFactsStrategy(),
-                new ExplicitReferencesStrategy()));
+                new ExplicitReferencesStrategy(),
+                        new ErQueryFocusStrategy(mock(MessageSource.class))));
         return new RuntimeContextManager(chain);
     }
 }
