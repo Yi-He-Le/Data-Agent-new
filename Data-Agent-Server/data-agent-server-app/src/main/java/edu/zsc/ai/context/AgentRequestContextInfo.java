@@ -32,4 +32,7 @@ public class AgentRequestContextInfo {
 
     /** ER tables attached to this user message. Stored apart from the message text. */
     private ErQueryFocus erFocus;
+
+    /** ER focus history cached for this user turn; skips re-reading stored attachments on every model call. */
+    private List<ErQueryFocus> erFocusHistory;
 }

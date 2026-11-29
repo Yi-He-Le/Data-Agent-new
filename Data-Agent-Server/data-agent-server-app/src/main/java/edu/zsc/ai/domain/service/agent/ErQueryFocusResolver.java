@@ -32,20 +32,21 @@ public class ErQueryFocusResolver {
         Map<String, ErQueryFocus.Table> verified = new LinkedHashMap<>();
         List<ErQueryFocus.Relation> seenRelations = new ArrayList<>();
         Set<String> relationKeys = new LinkedHashSet<>();
+        ErQueryFocusMetadata session = metadata.session();
         for (Map.Entry<Scope, List<String>> group : groups(focus).entrySet()) {
             Scope scope = group.getKey();
-            Map<String, String> canonical = canonicalNames(metadata.tableNames(
+            Map<String, String> canonical = canonicalNames(session.tableNames(
                     focus.getConnectionId(), scope.catalog(), scope.schema()));
             for (String requestedName : group.getValue()) {
                 String real = canonical.get(norm(requestedName));
                 if (real == null) {
                     continue;
                 }
-                List<ColumnMetadata> columns = metadata.columns(
+                List<ColumnMetadata> columns = session.columns(
                         focus.getConnectionId(), scope.catalog(), scope.schema(), real);
                 ErQueryFocus.Table table = copyTable(scope.catalog(), scope.schema(), real, columns);
                 verified.putIfAbsent(key(table.getCatalog(), table.getSchema(), table.getName()), table);
-                addRelations(focus.getConnectionId(), scope, real, seenRelations, relationKeys);
+                addRelations(session, focus.getConnectionId(), scope, real, seenRelations, relationKeys);
             }
         }
 
@@ -104,9 +105,9 @@ public class ErQueryFocusResolver {
         return groups;
     }
 
-    private void addRelations(Long connectionId, Scope scope, String table,
+    private void addRelations(ErQueryFocusMetadata session, Long connectionId, Scope scope, String table,
                                List<ErQueryFocus.Relation> relations, Set<String> relationKeys) {
-        for (ConstraintMetadata constraint : metadata.foreignKeys(connectionId, scope.catalog(), scope.schema(), table)) {
+        for (ConstraintMetadata constraint : session.foreignKeys(connectionId, scope.catalog(), scope.schema(), table)) {
             if (constraint == null || StringUtils.isBlank(constraint.referencedTable())
                     || constraint.columns() == null || constraint.referencedColumns() == null
                     || constraint.columns().isEmpty()
@@ -118,7 +119,7 @@ public class ErQueryFocusResolver {
                     scope.catalog(), firstNonBlank(constraint.referencedSchema(), scope.schema()),
                     constraint.referencedTable(), constraint.referencedColumns());
         }
-        for (CachedExportedKey inbound : metadata.referencingKeys(connectionId, scope.catalog(), scope.schema(), table)) {
+        for (CachedExportedKey inbound : session.referencingKeys(connectionId, scope.catalog(), scope.schema(), table)) {
             if (inbound == null || StringUtils.isBlank(inbound.table())
                     || inbound.columns() == null || inbound.referencedColumns() == null
                     || inbound.columns().isEmpty()

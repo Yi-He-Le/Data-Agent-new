@@ -5,6 +5,7 @@ import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import edu.zsc.ai.api.model.request.ErQueryFocus;
 import edu.zsc.ai.context.AgentRequestContext;
+import edu.zsc.ai.context.AgentRequestContextInfo;
 import edu.zsc.ai.context.RequestContext;
 import edu.zsc.ai.domain.service.agent.ErQueryFocusAttachment;
 import edu.zsc.ai.domain.service.agent.prompt.PromptHandleRequest;
@@ -55,7 +56,7 @@ public class ErQueryFocusModelInjector {
     }
 
     private List<ErQueryFocus> focusesForThisCall() {
-        List<ErQueryFocus> focuses = new ArrayList<>(aiMessageService.listErFocuses(RequestContext.getConversationId()));
+        List<ErQueryFocus> focuses = new ArrayList<>(storedFocuses());
         if (!AgentRequestContext.hasContext() || AgentRequestContext.get().getErFocus() == null) {
             return focuses;
         }
@@ -67,5 +68,23 @@ public class ErQueryFocusModelInjector {
             focuses.add(current);
         }
         return focuses;
+    }
+
+    /**
+     * Loads the stored ER attachments once per user turn. Agent mode triggers many
+     * model calls per turn; caching them in the request context avoids a database
+     * read plus JSON parsing on every round.
+     */
+    private List<ErQueryFocus> storedFocuses() {
+        if (!AgentRequestContext.hasContext()) {
+            return aiMessageService.listErFocuses(RequestContext.getConversationId());
+        }
+        AgentRequestContextInfo context = AgentRequestContext.get();
+        if (context.getErFocusHistory() != null) {
+            return context.getErFocusHistory();
+        }
+        List<ErQueryFocus> loaded = aiMessageService.listErFocuses(RequestContext.getConversationId());
+        AgentRequestContext.set(context.toBuilder().erFocusHistory(loaded).build());
+        return loaded;
     }
 }

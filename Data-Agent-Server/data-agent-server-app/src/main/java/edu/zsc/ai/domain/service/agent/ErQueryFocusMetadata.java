@@ -15,4 +15,12 @@ public interface ErQueryFocusMetadata {
     List<ConstraintMetadata> foreignKeys(Long connectionId, String catalog, String schema, String table);
 
     List<CachedExportedKey> referencingKeys(Long connectionId, String catalog, String schema, String table);
+
+    /**
+     * Returns a view for one resolve pass. Each (connection, catalog, schema) source
+     * is resolved at most once per pass instead of on every metadata call.
+     */
+    default ErQueryFocusMetadata session() {
+        return this;
+    }
 }
