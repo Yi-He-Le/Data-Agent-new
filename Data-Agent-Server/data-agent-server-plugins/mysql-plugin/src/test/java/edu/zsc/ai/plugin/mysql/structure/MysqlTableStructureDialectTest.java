@@ -1,6 +1,7 @@
 package edu.zsc.ai.plugin.mysql.structure;
 
 import edu.zsc.ai.plugin.model.structure.StructureDefaultKind;
+import edu.zsc.ai.plugin.model.structure.StructureDiagnostic;
 import edu.zsc.ai.plugin.model.structure.StructurePreview;
 import edu.zsc.ai.plugin.model.structure.TableStructure;
 import edu.zsc.ai.plugin.model.structure.TableStructure.Check;
@@ -125,7 +126,7 @@ class MysqlTableStructureDialectTest {
         StructurePreview preview = MysqlTableStructureDialect.preview("crm", null, baseline, draft);
 
         assertTrue(preview.statements().isEmpty());
-        assertTrue(preview.warnings().stream().anyMatch(warning -> warning.contains("cannot be empty")));
+        assertTrue(hasCode(preview, StructureDiagnostic.COLUMN_NAME_EMPTY));
     }
 
     @Test
@@ -232,7 +233,7 @@ class MysqlTableStructureDialectTest {
         StructurePreview preview = MysqlTableStructureDialect.preview("crm", null, baseline, draft);
 
         assertTrue(preview.statements().isEmpty());
-        assertTrue(preview.warnings().stream().anyMatch(warning -> warning.contains("cannot change structure")));
+        assertTrue(hasCode(preview, StructureDiagnostic.GENERATED_COLUMN_LOCKED));
     }
 
     @Test
@@ -250,7 +251,87 @@ class MysqlTableStructureDialectTest {
         StructurePreview preview = MysqlTableStructureDialect.preview("crm", null, baseline, draft);
 
         assertTrue(preview.statements().isEmpty());
-        assertTrue(preview.warnings().stream().anyMatch(warning -> warning.contains("Expression indexes")));
+        assertTrue(hasCode(preview, StructureDiagnostic.EXPRESSION_INDEX_LOCKED));
+    }
+
+    @Test
+    void clearingExistingIndexColumnsBlocksDrop() {
+        Index index = new Index("uk_name", "uk_name", true, "BTREE", List.of("name"), List.of());
+        Index cleared = new Index("uk_name", "uk_name", true, "BTREE", List.of(), List.of());
+        TableStructure baseline = withIndexes(sample(), List.of(index));
+        Column commented = column("name", "name", "varchar(100)", 100, true, "客户名");
+        TableStructure draft = new TableStructure(baseline.name(), baseline.comment(), baseline.engine(),
+                baseline.charset(), baseline.collation(), List.of(column("id"), commented), baseline.primaryKey(),
+                List.of(cleared), baseline.foreignKeys(), baseline.checks());
+
+        StructurePreview preview = MysqlTableStructureDialect.preview("crm", null, baseline, draft);
+
+        assertTrue(preview.statements().isEmpty());
+        assertTrue(preview.changes().isEmpty());
+        assertTrue(hasCode(preview, StructureDiagnostic.INDEX_HAS_NO_COLUMNS));
+    }
+
+    @Test
+    void invalidForeignKeyReplacementBlocksTheWholePlan() {
+        ForeignKey foreignKey = new ForeignKey("fk_name", "fk_name", List.of("name"), "crm", "parent", List.of("id"), null, null);
+        ForeignKey broken = new ForeignKey("fk_name", "fk_name", List.of(), "crm", "parent", List.of("id"), null, null);
+        Column commented = column("name", "name", "varchar(100)", 100, true, "客户名");
+        TableStructure baseline = new TableStructure(sample().name(), sample().comment(), sample().engine(),
+                sample().charset(), sample().collation(), sample().columns(), sample().primaryKey(),
+                List.of(), List.of(foreignKey), sample().checks());
+        TableStructure draft = new TableStructure(baseline.name(), baseline.comment(), baseline.engine(),
+                baseline.charset(), baseline.collation(), List.of(column("id"), commented), baseline.primaryKey(),
+                List.of(), List.of(broken), baseline.checks());
+
+        StructurePreview preview = MysqlTableStructureDialect.preview("crm", null, baseline, draft);
+
+        assertTrue(preview.statements().isEmpty());
+        assertTrue(hasCode(preview, StructureDiagnostic.FOREIGN_KEY_INCOMPLETE));
+    }
+
+    @Test
+    void invalidCheckReplacementBlocksTheWholePlan() {
+        Check check = new Check("chk_name", "chk_name", "char_length(`name`) > 0");
+        Check broken = new Check("chk_name", "chk_name", "char_length(`name`) > 0; drop table x");
+        Column commented = column("name", "name", "varchar(100)", 100, true, "客户名");
+        TableStructure baseline = new TableStructure(sample().name(), sample().comment(), sample().engine(),
+                sample().charset(), sample().collation(), sample().columns(), sample().primaryKey(),
+                List.of(), List.of(), List.of(check));
+        TableStructure draft = new TableStructure(baseline.name(), baseline.comment(), baseline.engine(),
+                baseline.charset(), baseline.collation(), List.of(column("id"), commented), baseline.primaryKey(),
+                List.of(), List.of(), List.of(broken));
+
+        StructurePreview preview = MysqlTableStructureDialect.preview("crm", null, baseline, draft);
+
+        assertTrue(preview.statements().isEmpty());
+        assertTrue(hasCode(preview, StructureDiagnostic.CHECK_HAS_SEMICOLON));
+    }
+
+    @Test
+    void removingIndexDropsIt() {
+        Index index = new Index("uk_name", "uk_name", true, "BTREE", List.of("name"), List.of());
+        TableStructure baseline = withIndexes(sample(), List.of(index));
+        TableStructure draft = withIndexes(baseline, List.of());
+
+        StructurePreview preview = MysqlTableStructureDialect.preview("crm", null, baseline, draft);
+
+        assertTrue(preview.statements().get(0).contains("DROP INDEX `uk_name`"));
+        assertEquals("DROP", preview.changes().get(0).action());
+    }
+
+    @Test
+    void blankNewIndexDoesNotBlockOtherChanges() {
+        Index blank = new Index("", null, false, "BTREE", List.of(), List.of());
+        Column commented = column("name", "name", "varchar(100)", 100, true, "客户名");
+        TableStructure baseline = sample();
+        TableStructure draft = new TableStructure(baseline.name(), baseline.comment(), baseline.engine(),
+                baseline.charset(), baseline.collation(), List.of(column("id"), commented), baseline.primaryKey(),
+                List.of(blank), baseline.foreignKeys(), baseline.checks());
+
+        StructurePreview preview = MysqlTableStructureDialect.preview("crm", null, baseline, draft);
+
+        assertTrue(preview.statements().get(0).contains("COMMENT '客户名'"));
+        assertTrue(preview.warnings().isEmpty());
     }
 
     @Test
@@ -288,6 +369,12 @@ class MysqlTableStructureDialectTest {
         return new TableStructure(structure.name(), structure.comment(), structure.engine(), structure.charset(),
                 structure.collation(), structure.columns(), structure.primaryKey(), structure.indexes(),
                 List.of(foreignKey), structure.checks());
+    }
+
+    private static TableStructure withIndexes(TableStructure structure, List<Index> indexes) {
+        return new TableStructure(structure.name(), structure.comment(), structure.engine(), structure.charset(),
+                structure.collation(), structure.columns(), structure.primaryKey(), indexes,
+                structure.foreignKeys(), structure.checks());
     }
 
     private static TableStructure copy(TableStructure structure, List<Column> columns) {
@@ -353,5 +440,9 @@ class MysqlTableStructureDialectTest {
     private static Column generated(String columnType, String expression, boolean stored, String comment) {
         return new Column("name", "name", "varchar", columnType, null, null, true, false, false,
                 StructureDefaultKind.NONE, null, null, comment, null, null, expression, stored);
+    }
+
+    private static boolean hasCode(StructurePreview preview, String code) {
+        return preview.warnings().stream().anyMatch(warning -> code.equals(warning.code()));
     }
 }

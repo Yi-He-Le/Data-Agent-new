@@ -415,7 +415,12 @@ class FileModelManagementTest {
                 .andExpect(jsonPath("$.data[1].modelId").value("qwen3.6-flash"))
                 .andExpect(jsonPath("$.data[1].contextTokens").value(1_000_000))
                 .andExpect(jsonPath("$.data[1].maxOutputTokens").value(65536))
-                .andExpect(jsonPath("$.data[1].maxThinkingOutputTokens").value(65536));
+                .andExpect(jsonPath("$.data[1].maxThinkingOutputTokens").value(65536))
+                .andExpect(jsonPath("$.data[4].modelId").value("deepseek-flash"))
+                .andExpect(jsonPath("$.data[4].contextTokens").value(1_000_000))
+                .andExpect(jsonPath("$.data[4].compatibilityProfile").value("deepseek-chat-v1"))
+                .andExpect(jsonPath("$.data[5].modelId").value("deepseek-v4-pro"))
+                .andExpect(jsonPath("$.data[5].maxThinkingOutputTokens").value(393_216));
     }
     @Test void rejectsOfficialModelCeilingViolationsWithoutPartialWrites() throws Exception {
         var first=service.saveSetup(setup(null,null,"official-limits-fixture","qwen3-max",false,null));

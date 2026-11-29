@@ -391,6 +391,24 @@ public abstract class DefaultDmPlugin extends AbstractDatabasePlugin
         return tableManager.updateRow(connection, catalog, schema, tableName, setValues, matchValues, force);
     }
 
+    @Override
+    public String previewInsertRowSql(String catalog, String schema, String tableName,
+                                      List<TableRowValue> values) {
+        return tableManager.previewInsertRowSql(catalog, schema, tableName, values);
+    }
+
+    @Override
+    public String previewUpdateRowSql(String catalog, String schema, String tableName,
+                                      List<TableRowValue> setValues, List<TableRowValue> matchValues) {
+        return tableManager.previewUpdateRowSql(catalog, schema, tableName, setValues, matchValues);
+    }
+
+    @Override
+    public String previewDeleteRowSql(String catalog, String schema, String tableName,
+                                      List<TableRowValue> matchValues) {
+        return tableManager.previewDeleteRowSql(catalog, schema, tableName, matchValues);
+    }
+
     // ========== ViewManager ==========
 
     @Override
@@ -450,6 +468,11 @@ public abstract class DefaultDmPlugin extends AbstractDatabasePlugin
     @Override
     public StructurePreview preview(String catalog, String schema, TableStructure baseline, TableStructure draft) {
         return tableStructureManager.preview(catalog, schema, baseline, draft);
+    }
+
+    @Override
+    public edu.zsc.ai.plugin.model.structure.StructureTypeRules typeRules() {
+        return tableStructureManager.typeRules();
     }
 
     // ========== FunctionManager ==========

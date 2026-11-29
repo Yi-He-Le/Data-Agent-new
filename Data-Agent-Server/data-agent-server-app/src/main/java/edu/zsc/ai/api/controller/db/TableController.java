@@ -24,6 +24,7 @@ import edu.zsc.ai.domain.service.db.SqlTemplateService;
 import edu.zsc.ai.domain.service.db.TableService;
 import edu.zsc.ai.domain.service.db.TableStructureService;
 import edu.zsc.ai.plugin.model.structure.StructurePreview;
+import edu.zsc.ai.plugin.model.structure.StructureTypeRules;
 import edu.zsc.ai.plugin.model.structure.TableStructure;
 import edu.zsc.ai.domain.service.db.transfer.TableDataExporter;
 import edu.zsc.ai.plugin.model.db.TableRowValue;
@@ -136,6 +137,14 @@ public class TableController {
                 new DbContext(connectionId, catalog, schema), tableName));
     }
 
+    @GetMapping("/structure/rules")
+    public ApiResponse<StructureTypeRules> structureRules(
+            @RequestParam @NotNull(message = "connectionId is required") Long connectionId,
+            @RequestParam(required = false) String catalog,
+            @RequestParam(required = false) String schema) {
+        return ApiResponse.success(tableStructureService.typeRules(new DbContext(connectionId, catalog, schema)));
+    }
+
     @PostMapping("/structure/preview")
     public ApiResponse<StructurePreview> previewStructure(@Valid @RequestBody TableStructureDraftRequest request) {
         log.info("Previewing table structure: connectionId={}, table={}",
@@ -223,14 +232,17 @@ public class TableController {
 
     @PostMapping("/rows/batch")
     public ApiResponse<BatchTableRowsResponse> batchRows(@Valid @RequestBody BatchTableRowsRequest request) {
-        log.info("Batch updating table rows: connectionId={}, tableName={}, operationCount={}, force={}",
-                request.getConnectionId(), request.getTableName(), request.getOperations().size(), request.isForce());
+        log.info("Batch updating table rows: connectionId={}, tableName={}, operationCount={}, force={}, mode={}",
+                request.getConnectionId(), request.getTableName(), request.getOperations().size(),
+                request.isForce(), request.getMode());
         DbContext db = DbContext.from(request);
         return ApiResponse.success(tableService.batchTableRows(
                 db,
                 request.getTableName(),
                 request.getOperations(),
-                request.isForce()
+                request.isForce(),
+                request.getMode(),
+                request.getPlanHash()
         ));
     }
 
@@ -292,9 +304,13 @@ public class TableController {
             @RequestParam(required = false) String schema,
             @RequestParam(defaultValue = "CSV") String fileType,
             @RequestParam(required = false) String columns,
+            @RequestParam(required = false) String whereClause,
+            @RequestParam(required = false) String orderByColumn,
+            @RequestParam(required = false) String orderByDirection,
             HttpServletResponse response) throws IOException {
-        log.info("Exporting table data: connectionId={}, tableName={}, catalog={}, schema={}, fileType={}, columns={}",
-                connectionId, tableName, catalog, schema, fileType, columns);
+        log.info("Exporting table data: connectionId={}, tableName={}, catalog={}, schema={}, fileType={}, columns={}, filtered={}",
+                connectionId, tableName, catalog, schema, fileType, columns,
+                (whereClause != null && !whereClause.isBlank()) || (orderByColumn != null && !orderByColumn.isBlank()));
 
         // Format metadata comes from the strategy itself; this controller knows no formats.
         TableDataExporter exporter = tableService.resolveExporter(fileType);
@@ -310,7 +326,9 @@ public class TableController {
                     "attachment; filename*=UTF-8''" + encodedFileName);
         };
 
-        exporter.export(db, tableName, fileType, selectedColumns, response.getOutputStream(), prepareHeaders);
+        exporter.export(db, tableName, fileType, selectedColumns,
+                whereClause, orderByColumn, orderByDirection,
+                response.getOutputStream(), prepareHeaders);
     }
 
     /**

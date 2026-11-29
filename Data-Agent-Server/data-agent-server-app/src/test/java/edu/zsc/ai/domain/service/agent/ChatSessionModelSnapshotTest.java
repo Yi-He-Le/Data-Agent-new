@@ -7,6 +7,8 @@ import edu.zsc.ai.config.ai.AiModelCatalog;
 import edu.zsc.ai.config.ai.model.*;
 import edu.zsc.ai.context.*;
 import edu.zsc.ai.domain.service.ai.AiConversationService;
+import edu.zsc.ai.domain.service.agent.ErQueryFocusResolver;
+import edu.zsc.ai.domain.service.db.ConnectionAccessService;
 import edu.zsc.ai.domain.service.db.DbConnectionService;
 import org.junit.jupiter.api.Test;
 import java.util.Map;
@@ -26,7 +28,8 @@ class ChatSessionModelSnapshotTest {
         var databases=mock(DbConnectionService.class);when(databases.getAllConnections()).thenReturn(List.of());
         var sessions=new ChatSessionFactory(provider,mock(AiConversationService.class),databases,mock(AiModelCatalog.class),runtime,
                 mock(edu.zsc.ai.domain.service.ai.MemoryContextService.class),
-                mock(edu.zsc.ai.domain.service.agent.runtimecontext.RuntimeContextManager.class));
+                mock(edu.zsc.ai.domain.service.agent.runtimecontext.RuntimeContextManager.class),
+                mock(ConnectionAccessService.class),mock(ErQueryFocusResolver.class));
         RequestContext.set(RequestContextInfo.builder().userId(1L).conversationId(9L).build());
         try {
             var request=new ChatRequest();request.setConversationId(9L);request.setMessage("analyze");request.setModelConfigId("scoped-main");
@@ -56,7 +59,8 @@ class ChatSessionModelSnapshotTest {
         when(databases.getAllConnections()).thenReturn(List.of());
         var sessions = new ChatSessionFactory(provider, mock(AiConversationService.class), databases, mock(AiModelCatalog.class), runtime,
                 mock(edu.zsc.ai.domain.service.ai.MemoryContextService.class),
-                mock(edu.zsc.ai.domain.service.agent.runtimecontext.RuntimeContextManager.class));
+                mock(edu.zsc.ai.domain.service.agent.runtimecontext.RuntimeContextManager.class),
+                mock(ConnectionAccessService.class), mock(ErQueryFocusResolver.class));
         RequestContext.set(RequestContextInfo.builder().userId(1L).conversationId(9L).build());
         try {
             var request = new ChatRequest(); request.setConversationId(9L); request.setMessage("analyze");

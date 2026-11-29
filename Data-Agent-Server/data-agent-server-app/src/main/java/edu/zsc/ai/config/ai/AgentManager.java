@@ -45,6 +45,7 @@ public class AgentManager {
     private final ChatMemoryCompressor chatMemoryCompressor;
     private final RequestContextPreparer requestContextPreparer;
     private final AiModelCatalog aiModelCatalog;
+    private final ErQueryFocusModelInjector erQueryFocusModelInjector;
 
     @Bean
     @Primary
@@ -79,7 +80,8 @@ public class AgentManager {
                                       String systemPrompt) {
         List<Object> tools = agentToolConfig.resolveMainTools(agentTools, mode);
         AgentToolConfig.ToolBundle toolBundle = agentToolConfig.buildToolBundle(tools);
-        StreamingChatModel effectiveModel = new TerminalToolAwareStreamingChatModel(model, terminalToolResultPolicy);
+        StreamingChatModel effectiveModel = new TerminalToolAwareStreamingChatModel(
+                model, terminalToolResultPolicy, erQueryFocusModelInjector);
         var context = AgentRequestContext.snapshot();
         ModelRunSnapshot modelRun = context == null ? null : context.getModelRunSnapshot();
 

@@ -19,6 +19,10 @@ import edu.zsc.ai.context.AgentRequestContext;
 import edu.zsc.ai.context.AgentRequestContextInfo;
 import edu.zsc.ai.context.RequestContext;
 import edu.zsc.ai.context.RequestContextInfo;
+import edu.zsc.ai.api.model.request.ErQueryFocus;
+import edu.zsc.ai.common.constant.ResponseCode;
+import edu.zsc.ai.common.constant.ResponseMessageKey;
+import edu.zsc.ai.domain.exception.BusinessException;
 import edu.zsc.ai.domain.model.entity.ai.AiConversation;
 import edu.zsc.ai.domain.service.agent.runtimecontext.RuntimeContextAssemblyContext;
 import edu.zsc.ai.domain.service.agent.runtimecontext.RuntimeContextManager;
@@ -26,6 +30,7 @@ import edu.zsc.ai.domain.service.agent.runtimecontext.strategy.ConnectionSummary
 import edu.zsc.ai.domain.service.ai.AiConversationService;
 import edu.zsc.ai.domain.service.ai.MemoryContextService;
 import edu.zsc.ai.domain.service.ai.model.MemoryPromptContext;
+import edu.zsc.ai.domain.service.db.ConnectionAccessService;
 import edu.zsc.ai.domain.service.db.DbConnectionService;
 import edu.zsc.ai.util.ConnectionIdUtil;
 import java.time.LocalDate;
@@ -57,6 +62,8 @@ public class ChatSessionFactory {
     private final ModelRuntime modelRuntime;
     private final MemoryContextService memoryContextService;
     private final RuntimeContextManager runtimeContextManager;
+    private final ConnectionAccessService connectionAccessService;
+    private final ErQueryFocusResolver erQueryFocusResolver;
 
     /**
      * Build a ChatSession from an incoming ChatRequest.
@@ -98,11 +105,12 @@ public class ChatSessionFactory {
                 invocationContext.put(InvocationContextConstant.READABLE_CONNECTION_IDS, readableConnCsv);
             }
             InvocationParameters parameters = InvocationParameters.from(invocationContext);
+            String userMessage = rememberErFocus(request);
             RequestContextInfo requestContextSnapshot = RequestContext.snapshot();
             AgentRequestContextInfo agentRequestContextSnapshot = AgentRequestContext.snapshot();
 
             return new ChatSession(modelName, agentMode, agent, memoryId,
-                    enrichUserMessage(request, conversationId, request.getMessage()), parameters, conversationId,
+                    enrichUserMessage(request, conversationId, userMessage), parameters, conversationId,
                     requestContextSnapshot, agentRequestContextSnapshot);
         } finally {
             restoreContexts(previousRequestContext, previousAgentRequestContext);
@@ -181,6 +189,23 @@ public class ChatSessionFactory {
                     conversationId, e);
             return userMessage;
         }
+    }
+
+    private String rememberErFocus(ChatRequest request) {
+        ErQueryFocus focus = request.getErFocus();
+        if (focus == null || focus.getTables() == null || focus.getTables().isEmpty()) {
+            return request.getMessage();
+        }
+        if (focus.getConnectionId() == null) {
+            throw new BusinessException(ResponseCode.PARAM_ERROR, ResponseMessageKey.CONNECTION_ACCESS_DENIED_MESSAGE);
+        }
+        connectionAccessService.assertReadable(focus.getConnectionId());
+        ErQueryFocus resolved = erQueryFocusResolver.resolve(focus);
+        AgentRequestContextInfo current = AgentRequestContext.get();
+        if (current != null) {
+            AgentRequestContext.set(current.toBuilder().erFocus(resolved).build());
+        }
+        return request.getMessage();
     }
 
     private String resolveModel(String model) {

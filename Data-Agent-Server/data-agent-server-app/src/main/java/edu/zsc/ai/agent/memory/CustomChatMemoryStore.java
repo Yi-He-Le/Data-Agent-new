@@ -4,7 +4,10 @@ import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ChatMessageType;
 import dev.langchain4j.store.memory.chat.ChatMemoryStore;
 import edu.zsc.ai.domain.model.entity.ai.StoredChatMessage;
+import edu.zsc.ai.api.model.request.ErQueryFocus;
+import edu.zsc.ai.context.AgentRequestContext;
 import edu.zsc.ai.domain.model.entity.ai.StoredChatMessageCodec;
+import edu.zsc.ai.domain.service.agent.ErQueryFocusAttachment;
 import edu.zsc.ai.domain.service.ai.AiConversationService;
 import edu.zsc.ai.domain.service.ai.AiMessageService;
 import lombok.RequiredArgsConstructor;
@@ -88,6 +91,19 @@ public class CustomChatMemoryStore implements ChatMemoryStore {
                 .toList();
 
         aiMessageService.appendConversationMessages(idInfo.conversationId(), persistableMessages);
+        saveErFocus(idInfo.conversationId());
+    }
+
+    private void saveErFocus(Long conversationId) {
+        if (!AgentRequestContext.hasContext()) {
+            return;
+        }
+        ErQueryFocus focus = AgentRequestContext.get().getErFocus();
+        String attachment = ErQueryFocusAttachment.write(focus);
+        if (attachment == null) {
+            return;
+        }
+        aiMessageService.saveErFocusOnLatestUserMessage(conversationId, attachment);
     }
 
     static boolean shouldPersistRuntimeMessage(ChatMessage message) {
