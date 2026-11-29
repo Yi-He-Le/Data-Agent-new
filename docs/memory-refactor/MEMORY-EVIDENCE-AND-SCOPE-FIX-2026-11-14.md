@@ -44,7 +44,7 @@
 - 前端 **315 tests 全部通过**，TypeScript 类型检查通过。覆盖绑定保留、清除和通用偏好。
 - 全量后端 **731 tests，32 failures / 0 errors / 3 skipped**；32 项仍为此前已有的中英文工具文案断言不一致，不能表述为全量通过。
 
-新增迁移：`Data-Agent-Server/data-agent-server-app/src/main/resources/db/V9__memory_data_scope.sql`。
+新增迁移：`Data-Agent-Server/data-agent-server-app/src/main/resources/db/V10__memory_data_scope.sql`。
 已在本机 `data-agent-postgres` 应用并核对四个新增字段，未清空聊天、重置旧游标或调用模型重建历史。
 其他环境需先执行 V9，再加载后端新代码；本机运行中的后端尚未重启。
 
