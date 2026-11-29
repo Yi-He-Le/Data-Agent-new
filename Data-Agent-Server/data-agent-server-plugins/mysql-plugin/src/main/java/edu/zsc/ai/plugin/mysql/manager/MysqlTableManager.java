@@ -71,6 +71,18 @@ public final class MysqlTableManager implements TableManager {
     }
 
     @Override
+    public void renameTable(Connection connection, String catalog, String schema, String tableName, String newTableName) {
+        support.renameObject(
+                connection,
+                catalog,
+                tableName,
+                newTableName,
+                MySqlTemplate.SQL_RENAME_TABLE,
+                DatabaseObjectTypeEnum.TABLE.getValue()
+        );
+    }
+
+    @Override
     public SqlCommandResult insertRow(Connection connection, String catalog, String schema, String tableName,
                                       List<TableRowValue> values) {
         return rowWriteSupport.insertRow(connection, catalog, schema, tableName, values);
@@ -86,6 +98,24 @@ public final class MysqlTableManager implements TableManager {
     public SqlCommandResult updateRow(Connection connection, String catalog, String schema, String tableName,
                                       List<TableRowValue> setValues, List<TableRowValue> matchValues, boolean force) {
         return rowWriteSupport.updateRow(connection, catalog, schema, tableName, setValues, matchValues, force);
+    }
+
+    @Override
+    public String previewInsertRowSql(String catalog, String schema, String tableName,
+                                      List<TableRowValue> values) {
+        return rowWriteSupport.previewInsertRowSql(catalog, schema, tableName, values);
+    }
+
+    @Override
+    public String previewUpdateRowSql(String catalog, String schema, String tableName,
+                                      List<TableRowValue> setValues, List<TableRowValue> matchValues) {
+        return rowWriteSupport.previewUpdateRowSql(catalog, schema, tableName, setValues, matchValues);
+    }
+
+    @Override
+    public String previewDeleteRowSql(String catalog, String schema, String tableName,
+                                      List<TableRowValue> matchValues) {
+        return rowWriteSupport.previewDeleteRowSql(catalog, schema, tableName, matchValues);
     }
 
     @Override

@@ -1,4 +1,4 @@
-import { Download, Eraser, FileCode2, FileText, FolderCog, FolderInput, FolderOpen, FolderPlus, GitCompareArrows, ListFilter, Pencil, Play, Plus, Table, Table2, Trash2, Upload, Waypoints } from 'lucide-react';
+import { Download, Eraser, FileCode2, FileText, FolderCog, FolderInput, FolderOpen, FolderPlus, GitCompareArrows, ListFilter, Pencil, Play, Plus, Table, Table2, TableProperties, Trash2, Upload, Waypoints } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
   ContextMenuContent,
@@ -23,10 +23,12 @@ interface NodeContextMenuContentProps {
   onSqlGenerator: (node: ExplorerNode) => void;
   onGenerateSql: (node: ExplorerNode, statementType: SqlStatementType) => void;
   onCreateTable: (node: ExplorerNode) => void;
+  onDesignTable: (node: ExplorerNode) => void;
   onOpenErDiagram: (node: ExplorerNode) => void;
   onSchemaCompare: (node: ExplorerNode) => void;
   onViewDdl: (node: ExplorerNode) => void;
   onViewData: (node: ExplorerNode, highlightColumn?: string) => void;
+  onRename: (node: ExplorerNode) => void;
   onDelete: (node: ExplorerNode, type: ExplorerNodeType) => void;
   onImportData: (node: ExplorerNode) => void;
   onExportData: (node: ExplorerNode) => void;
@@ -50,10 +52,12 @@ export function NodeContextMenuContent({
   onSqlGenerator,
   onGenerateSql,
   onCreateTable,
+  onDesignTable,
   onOpenErDiagram,
   onSchemaCompare,
   onViewDdl,
   onViewData,
+  onRename,
   onDelete,
   onImportData,
   onExportData,
@@ -245,6 +249,13 @@ export function NodeContextMenuContent({
         </ContextMenuSub>
       )}
 
+      {isConnected && node.type === ExplorerNodeType.TABLE && (
+        <ContextMenuItem onSelect={() => onDesignTable(node)}>
+          <TableProperties className="w-3.5 h-3.5 mr-2" />
+          {t(I18N_KEYS.EXPLORER.DESIGN_TABLE)}
+        </ContextMenuItem>
+      )}
+
       {/* 3. View Data - for tables/views and their children */}
       {(isTableOrView || isColumnOrIndexOrKey) && (
         <>
@@ -339,6 +350,17 @@ export function NodeContextMenuContent({
             )}
           </ContextMenuSubContent>
         </ContextMenuSub>
+      )}
+
+      {/* 4. Rename - for tables */}
+      {node.type === ExplorerNodeType.TABLE && (
+        <>
+          <ContextMenuItem onSelect={() => onRename(node)}>
+            <Pencil className="w-3.5 h-3.5 mr-2" />
+            {t(I18N_KEYS.EXPLORER.RENAME_TABLE)}
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+        </>
       )}
 
       {/* 5. Delete Operations */}

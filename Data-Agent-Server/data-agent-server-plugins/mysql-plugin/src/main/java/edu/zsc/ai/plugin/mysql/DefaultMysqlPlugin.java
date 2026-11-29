@@ -24,7 +24,7 @@ import java.util.Map;
 
 public abstract class DefaultMysqlPlugin extends AbstractDatabasePlugin
         implements ConnectionManager, CommandExecutor<SqlCommandRequest, SqlCommandResult>, DatabaseManager,
-        TableManager, ViewManager, ColumnManager, IndexManager, ConstraintManager,
+        TableManager, ViewManager, ColumnManager, IndexManager, ConstraintManager, TableStructureManager,
         FunctionManager, ProcedureManager, TriggerManager, SqlSplitter, SqlValidator, SqlAnalyzer {
 
     private final ConnectionManager connectionManager = new MysqlConnectionManager(
@@ -41,6 +41,7 @@ public abstract class DefaultMysqlPlugin extends AbstractDatabasePlugin
     private final ColumnManager columnManager = new MysqlColumnManager(capabilitySupport);
     private final IndexManager indexManager = new MysqlIndexManager();
     private final ConstraintManager constraintManager = new MysqlConstraintManager(capabilitySupport);
+    private final TableStructureManager tableStructureManager = new MysqlTableStructureManager();
     private final FunctionManager functionManager = new MysqlFunctionManager(capabilitySupport);
     private final ProcedureManager procedureManager = new MysqlProcedureManager(capabilitySupport);
     private final TriggerManager triggerManager = new MysqlTriggerManager(capabilitySupport);
@@ -193,6 +194,12 @@ public abstract class DefaultMysqlPlugin extends AbstractDatabasePlugin
     }
 
     @Override
+    public void renameTable(Connection connection, String catalog, String schema,
+                            String tableName, String newTableName) {
+        tableManager.renameTable(connection, catalog, schema, tableName, newTableName);
+    }
+
+    @Override
     public SqlCommandResult insertRow(Connection connection, String catalog, String schema, String tableName,
                                       List<TableRowValue> values) {
         return tableManager.insertRow(connection, catalog, schema, tableName, values);
@@ -208,6 +215,24 @@ public abstract class DefaultMysqlPlugin extends AbstractDatabasePlugin
     public SqlCommandResult updateRow(Connection connection, String catalog, String schema, String tableName,
                                       List<TableRowValue> setValues, List<TableRowValue> matchValues, boolean force) {
         return tableManager.updateRow(connection, catalog, schema, tableName, setValues, matchValues, force);
+    }
+
+    @Override
+    public String previewInsertRowSql(String catalog, String schema, String tableName,
+                                      List<TableRowValue> values) {
+        return tableManager.previewInsertRowSql(catalog, schema, tableName, values);
+    }
+
+    @Override
+    public String previewUpdateRowSql(String catalog, String schema, String tableName,
+                                      List<TableRowValue> setValues, List<TableRowValue> matchValues) {
+        return tableManager.previewUpdateRowSql(catalog, schema, tableName, setValues, matchValues);
+    }
+
+    @Override
+    public String previewDeleteRowSql(String catalog, String schema, String tableName,
+                                      List<TableRowValue> matchValues) {
+        return tableManager.previewDeleteRowSql(catalog, schema, tableName, matchValues);
     }
 
     @Override
@@ -328,6 +353,23 @@ public abstract class DefaultMysqlPlugin extends AbstractDatabasePlugin
     public void deleteConstraint(Connection connection, String catalog, String schema,
                                  String tableName, String constraintName) {
         constraintManager.deleteConstraint(connection, catalog, schema, tableName, constraintName);
+    }
+
+    @Override
+    public edu.zsc.ai.plugin.model.structure.TableStructure load(Connection connection, String catalog, String schema, String tableName) {
+        return tableStructureManager.load(connection, catalog, schema, tableName);
+    }
+
+    @Override
+    public edu.zsc.ai.plugin.model.structure.StructurePreview preview(String catalog, String schema,
+                                                                      edu.zsc.ai.plugin.model.structure.TableStructure baseline,
+                                                                      edu.zsc.ai.plugin.model.structure.TableStructure draft) {
+        return tableStructureManager.preview(catalog, schema, baseline, draft);
+    }
+
+    @Override
+    public edu.zsc.ai.plugin.model.structure.StructureTypeRules typeRules() {
+        return tableStructureManager.typeRules();
     }
 
     @Override
